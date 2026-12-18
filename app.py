@@ -1,4 +1,4 @@
-# zexxyh4x Free Fire Like API — OB56 (Verified with project files)
+# zexxyh4x Free Fire Like API — OB56 (Final: Timing matched, structure unchanged)
 # Author: zexxyh4x
 
 from flask import Flask, request, jsonify
@@ -33,6 +33,15 @@ PORT = int(os.getenv("PORT", "5000"))
 TOKEN_CACHE = {}
 TOKEN_LOCKS = {}
 JWT_API_URL = os.getenv("JWT_API_URL", "https://zexxy-jwt-api.vercel.app/token")
+
+# Timing matched to reference Smart Like System
+JWT_TIMEOUT = 24
+SEND_TIMEOUT = 5
+FETCH_TIMEOUT = 10
+BLAST_CONCURRENCY = 25
+BLAST_TOTAL = 80
+BLAST_BATCH = 25
+BLAST_DELAY = 0.0
 
 
 class _Fmt(logging.Formatter):
@@ -169,7 +178,7 @@ async def generate_jwt_token(session: aiohttp.ClientSession, uid: str, password:
     try:
         encoded_password = urllib.parse.quote(password, safe="")
         url = f"{JWT_API_URL}?uid={uid}&password={encoded_password}"
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=24)) as response:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=JWT_TIMEOUT)) as response:
             if response.status == 200:
                 data = await response.json(content_type=None)
                 if isinstance(data, dict):
@@ -267,7 +276,7 @@ def fetch_player(enc_uid_hex: str, region: str, token: str):
             data=bytes.fromhex(enc_uid_hex),
             headers=_headers(token),
             verify=False,
-            timeout=15,
+            timeout=FETCH_TIMEOUT,
         )
         return decode_protobuf(r.content)
     except Exception as e:
@@ -281,7 +290,7 @@ async def send_like(session: aiohttp.ClientSession, enc_like_bytes: bytes, token
             url,
             data=enc_like_bytes,
             headers=_headers(token),
-            timeout=aiohttp.ClientTimeout(total=15),
+            timeout=aiohttp.ClientTimeout(total=SEND_TIMEOUT),
             ssl=False,
         ) as r:
             return r.status
@@ -293,7 +302,7 @@ async def send_like(session: aiohttp.ClientSession, enc_like_bytes: bytes, token
 async def _resolve_tokens(accounts: list, fallback_tokens: list, limit_first=None):
     if accounts:
         subset = accounts if limit_first is None else accounts[:limit_first]
-        connector = aiohttp.TCPConnector(limit=25, ssl=False)
+        connector = aiohttp.TCPConnector(limit=BLAST_CONCURRENCY, ssl=False)
         resolved = []
         async with aiohttp.ClientSession(connector=connector) as session:
             for acc in subset:
@@ -305,7 +314,16 @@ async def _resolve_tokens(accounts: list, fallback_tokens: list, limit_first=Non
     return [x["token"] for x in fallback_tokens]
 
 
-async def blast_likes(uid: int, region: str, url: str, accounts: list, fallback_tokens: list, total=80, batch=5, delay=0.4):
+async def blast_likes(
+    uid: int,
+    region: str,
+    url: str,
+    accounts: list,
+    fallback_tokens: list,
+    total=BLAST_TOTAL,
+    batch=BLAST_BATCH,
+    delay=BLAST_DELAY,
+):
     enc_like_bytes = AES.new(_KEY, AES.MODE_CBC, _IV).encrypt(
         pad(build_like_payload(uid, region), AES.block_size)
     )
@@ -315,14 +333,21 @@ async def blast_likes(uid: int, region: str, url: str, accounts: list, fallback_
 
     results = []
     n = len(tokens)
+    sem = asyncio.Semaphore(BLAST_CONCURRENCY)
     connector = aiohttp.TCPConnector(limit=50, ssl=False)
+
+    async def _bounded_send(session, tok):
+        async with sem:
+            return await send_like(session, enc_like_bytes, tok, url)
+
     async with aiohttp.ClientSession(connector=connector) as session:
         for start in range(0, total, batch):
             chunk = range(start, min(start + batch, total))
-            tasks = [send_like(session, enc_like_bytes, tokens[i % n], url) for i in chunk]
+            tasks = [_bounded_send(session, tokens[i % n]) for i in chunk]
             res = await asyncio.gather(*tasks, return_exceptions=True)
             results.extend(res)
-            await asyncio.sleep(delay)
+            if delay > 0 and start + batch < total:
+                await asyncio.sleep(delay)
 
     dist = {}
     for r in results:
