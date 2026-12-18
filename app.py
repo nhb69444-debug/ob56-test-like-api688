@@ -32,7 +32,7 @@ PORT = int(os.getenv("PORT", "5000"))
 
 TOKEN_CACHE = {}
 TOKEN_LOCKS = {}
-JWT_API_URL = "https://zexxy-jwt-api.vercel.app/token")
+JWT_API_URL = os.getenv("JWT_API_URL", "https://zexxy-jwt-api.vercel.app/token")
 
 
 class _Fmt(logging.Formatter):
