@@ -194,7 +194,7 @@ async def send_like(enc_uid_hex, token, url):
         return None
 
 
-async def blast_likes(uid, region, url, total=90, batch=5, delay=0.4):
+async def blast_likes(uid, region, url, total=220, batch=5, delay=0.4):
     payload = build_like_payload(uid, region)
     enc = zexxyh4x_encrypt(payload)
 
